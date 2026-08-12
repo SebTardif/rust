@@ -990,3 +990,27 @@ fn write_buffer_larger_than_c_int_max() {
     drop(stream); // signal EOF so the reader loop terminates
     assert_eq!(reader.join().unwrap(), LEN);
 }
+
+// Sibling of #115325: Apple `recv` rejects a length > `c_int::MAX` with
+// `EINVAL`. A writable anonymous map avoids allocating 2 GiB of RAM; only
+// the few pages that `read` actually fills become resident.
+#[test]
+#[cfg(all(target_pointer_width = "64", unix))]
+fn read_buffer_larger_than_c_int_max() {
+    const LEN: usize = crate::ffi::c_int::MAX as usize + 1;
+    let payload = b"hello";
+
+    let listener = t!(TcpListener::bind("127.0.0.1:0"));
+    let addr = t!(listener.local_addr());
+    let writer = thread::spawn(move || {
+        let (mut sock, _) = t!(listener.accept());
+        t!(sock.write_all(payload));
+    });
+
+    let mut stream = t!(TcpStream::connect(addr));
+    let mut buf = crate::net::tests::ZeroedMmap::writable(LEN);
+    let n = t!(stream.read(&mut buf));
+    assert_eq!(n, payload.len());
+    assert_eq!(&buf[..payload.len()], payload);
+    writer.join().unwrap();
+}

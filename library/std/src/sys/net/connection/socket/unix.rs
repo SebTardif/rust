@@ -287,13 +287,11 @@ impl Socket {
     }
 
     fn recv_with_flags(&self, mut buf: BorrowedCursor<'_, u8>, flags: c_int) -> io::Result<()> {
+        // Apple `recv`/`recvfrom` reject a length > `c_int::MAX` with `EINVAL`,
+        // the same as `send`. See rust-lang/rust#115325 and MAX_SEND_LEN.
+        let len = cmp::min(buf.capacity(), super::MAX_SEND_LEN);
         let ret = cvt(unsafe {
-            libc::recv(
-                self.as_raw_fd(),
-                buf.as_mut().as_mut_ptr() as *mut c_void,
-                buf.capacity(),
-                flags,
-            )
+            libc::recv(self.as_raw_fd(), buf.as_mut().as_mut_ptr() as *mut c_void, len, flags)
         })?;
         unsafe {
             buf.advance(ret as usize);
@@ -341,7 +339,7 @@ impl Socket {
             libc::recvfrom(
                 self.as_raw_fd(),
                 buf.as_mut_ptr() as *mut c_void,
-                buf.len(),
+                cmp::min(buf.len(), super::MAX_SEND_LEN),
                 flags,
                 (&raw mut storage) as *mut _,
                 &mut addrlen,

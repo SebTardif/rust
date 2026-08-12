@@ -37,33 +37,35 @@ pub fn compare_ignore_zoneid(a: &SocketAddr, b: &SocketAddr) -> bool {
     }
 }
 
-/// A read-only anonymous mapping of `len` zero bytes.
+/// An anonymous mapping of `len` zero bytes.
 ///
 /// The tests that need a buffer larger than `c_int::MAX` use this instead of a
-/// `Vec`: the pages are demand-zero and never written, so they stay mapped to
-/// the shared zero page and the mapping doesn't actually consume `len` bytes of
-/// physical memory.
+/// `Vec`. Read-only mappings stay on the shared zero page. Writable mappings
+/// only consume physical memory for pages that are actually written (a short
+/// `recv` dirties a few pages, not the full `len`).
 #[cfg(all(target_pointer_width = "64", unix))]
 pub struct ZeroedMmap {
     ptr: *mut libc::c_void,
     len: usize,
+    writable: bool,
 }
 
 #[cfg(all(target_pointer_width = "64", unix))]
 impl ZeroedMmap {
     pub fn new(len: usize) -> ZeroedMmap {
+        Self::map(len, libc::PROT_READ, false)
+    }
+
+    pub fn writable(len: usize) -> ZeroedMmap {
+        Self::map(len, libc::PROT_READ | libc::PROT_WRITE, true)
+    }
+
+    fn map(len: usize, prot: libc::c_int, writable: bool) -> ZeroedMmap {
         let ptr = unsafe {
-            libc::mmap(
-                crate::ptr::null_mut(),
-                len,
-                libc::PROT_READ,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
+            libc::mmap(crate::ptr::null_mut(), len, prot, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0)
         };
         assert_ne!(ptr, libc::MAP_FAILED, "mmap failed: {}", crate::io::Error::last_os_error());
-        ZeroedMmap { ptr, len }
+        ZeroedMmap { ptr, len, writable }
     }
 }
 
@@ -74,6 +76,15 @@ impl crate::ops::Deref for ZeroedMmap {
     fn deref(&self) -> &[u8] {
         // SAFETY: the mapping is live for `self.len` readable bytes until `Drop`.
         unsafe { crate::slice::from_raw_parts(self.ptr as *const u8, self.len) }
+    }
+}
+
+#[cfg(all(target_pointer_width = "64", unix))]
+impl crate::ops::DerefMut for ZeroedMmap {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        assert!(self.writable, "ZeroedMmap::deref_mut requires writable()");
+        // SAFETY: `writable()` created the mapping with PROT_WRITE.
+        unsafe { crate::slice::from_raw_parts_mut(self.ptr as *mut u8, self.len) }
     }
 }
 
