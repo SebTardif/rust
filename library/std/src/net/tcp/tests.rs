@@ -729,6 +729,33 @@ fn debug() {
     assert_eq!(format!("{stream:?}"), compare);
 }
 
+// Accepted sockets from Winsock accept() are inheritable unless we clear the
+// flag. Socket::new already requests WSA_FLAG_NO_HANDLE_INHERIT.
+#[cfg(all(windows, not(target_vendor = "uwp")))]
+#[test]
+fn accepted_socket_is_not_inheritable() {
+    use crate::os::windows::io::AsRawSocket;
+    use crate::sys::c::{HANDLE, HANDLE_FLAG_INHERIT};
+
+    unsafe extern "system" {
+        fn GetHandleInformation(hobject: HANDLE, lpdwflags: *mut u32) -> i32;
+    }
+
+    fn inherit_flag(socket: impl AsRawSocket) -> u32 {
+        let mut flags = 0u32;
+        let ok = unsafe { GetHandleInformation(socket.as_raw_socket() as HANDLE, &mut flags) };
+        assert_ne!(ok, 0, "GetHandleInformation failed");
+        flags & HANDLE_FLAG_INHERIT
+    }
+
+    let listener = t!(TcpListener::bind(LOCALHOST_IP4));
+    assert_eq!(inherit_flag(&listener), 0, "listener from Socket::new should not inherit");
+
+    let _client = t!(TcpStream::connect(t!(listener.local_addr())));
+    let (accepted, _) = t!(listener.accept());
+    assert_eq!(inherit_flag(&accepted), 0, "accepted socket should not inherit");
+}
+
 // FIXME: re-enabled openbsd tests once their socket timeout code
 //        no longer has rounding errors.
 // VxWorks ignores SO_SNDTIMEO.
