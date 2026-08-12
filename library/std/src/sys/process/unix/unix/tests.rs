@@ -77,3 +77,20 @@ fn test_command_fork_no_unwind() {
             || signal == libc::SIGSEGV
     );
 }
+
+#[test]
+fn cloexec_write_retries_interrupted() {
+    use crate::cell::Cell;
+    use crate::io::{Error, ErrorKind};
+
+    let calls = Cell::new(0);
+    super::write_all_retry_interrupt(
+        |buf| {
+            let n = calls.get();
+            calls.set(n + 1);
+            if n == 0 { Err(Error::from(ErrorKind::Interrupted)) } else { Ok(buf.len()) }
+        },
+        b"NOEXERR!",
+    );
+    assert_eq!(calls.get(), 2);
+}
