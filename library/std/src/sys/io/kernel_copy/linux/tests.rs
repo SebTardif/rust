@@ -312,3 +312,20 @@ fn bench_socket_pipe_socket_copy(b: &mut test::Bencher) {
         );
     });
 }
+
+#[test]
+fn sendfile_unsupported_after_partial_write_is_error_not_panic() {
+    use super::CopyResult;
+    use crate::io::Error;
+
+    // After a partial transfer, ENOSYS/EPERM/EINVAL must not panic; they must
+    // report the bytes already copied. Sibling copy_regular_files already does this.
+    match CopyResult::after_unsupported(Error::from_raw_os_error(libc::EINVAL), 8) {
+        CopyResult::Error(_, n) => assert_eq!(n, 8),
+        _ => panic!("expected Error(_, 8) after a partial write"),
+    }
+    match CopyResult::after_unsupported(Error::from_raw_os_error(libc::ENOSYS), 0) {
+        CopyResult::Fallback(0) => {}
+        _ => panic!("expected Fallback(0) when nothing was written"),
+    }
+}

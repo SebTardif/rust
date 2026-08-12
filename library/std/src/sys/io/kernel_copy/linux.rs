@@ -660,6 +660,15 @@ impl CopyResult {
             | CopyResult::Error(_, bytes) => reader.taken(bytes),
         }
     }
+
+    /// Decide whether to fall back or surface an error after sendfile/splice
+    /// returned ENOSYS, EPERM, or EINVAL.
+    ///
+    /// These errnos should not occur after a partial write, but they happen in
+    /// the wild (see rust-lang/rust#91152). Never panic.
+    fn after_unsupported(err: Error, written: u64) -> Self {
+        if written == 0 { CopyResult::Fallback(0) } else { CopyResult::Error(err, written) }
+    }
 }
 
 /// Invalid file descriptor.
@@ -865,13 +874,11 @@ fn sendfile_splice(mode: SpliceMode, reader: RawFd, writer: RawFd, len: u64) -> 
                             SpliceMode::Sendfile => HAS_SENDFILE.store(false, Ordering::Relaxed),
                             SpliceMode::Splice => HAS_SPLICE.store(false, Ordering::Relaxed),
                         }
-                        assert_eq!(written, 0);
-                        CopyResult::Fallback(0)
+                        CopyResult::after_unsupported(err, written)
                     }
                     Some(EINVAL) => {
                         // splice/sendfile do not support this particular file descriptor (EINVAL)
-                        assert_eq!(written, 0);
-                        CopyResult::Fallback(0)
+                        CopyResult::after_unsupported(err, written)
                     }
                     Some(os_err) if mode == SpliceMode::Sendfile && os_err == EOVERFLOW => {
                         CopyResult::Fallback(written)
