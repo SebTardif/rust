@@ -312,3 +312,33 @@ fn bench_socket_pipe_socket_copy(b: &mut test::Bencher) {
         );
     });
 }
+
+// set_limit also resets Take::len. Specialization must decrement limit only,
+// or Seek after io::copy reports position 0 and will not rewind the inner file.
+#[test]
+fn copy_take_preserves_seek_len() -> Result<()> {
+    let tmp_path = tmpdir();
+    let source_path = tmp_path.join("take-seek.source");
+    let sink_path = tmp_path.join("take-seek.sink");
+
+    let mut source =
+        OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&source_path)?;
+    source.write_all(&[0u8; 64 * 1024])?;
+    source.seek(SeekFrom::Start(0))?;
+
+    let take_len = 32 * 1024u64;
+    let mut take = source.take(take_len);
+    let mut sink = OpenOptions::new().write(true).create(true).truncate(true).open(&sink_path)?;
+    let copied = io::copy(&mut take, &mut sink)?;
+    assert_eq!(copied, take_len);
+    assert_eq!(take.limit(), 0);
+    assert_eq!(take.stream_position()?, take_len);
+
+    take.seek(SeekFrom::Start(0))?;
+    assert_eq!(take.stream_position()?, 0);
+    assert_eq!(take.limit(), take_len);
+
+    let mut buf = [0u8; 1];
+    assert_eq!(take.read(&mut buf)?, 1);
+    Ok(())
+}

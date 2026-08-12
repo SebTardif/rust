@@ -570,14 +570,16 @@ impl<T: CopyRead> CopyRead for Take<T> {
         let local_limit = self.limit();
         let combined_limit = min(outer_limit, local_limit);
         let bytes_drained = self.get_mut().drain_to(writer, combined_limit)?;
-        // update limit since read() was bypassed
-        self.set_limit(local_limit - bytes_drained);
+        // update remaining cap since read() was bypassed.
+        // Do not call set_limit: that also resets Take::len, which Seek uses
+        // as the original take length (stream_position / seek).
+        self.limit = local_limit - bytes_drained;
 
         Ok(bytes_drained)
     }
 
     fn taken(&mut self, bytes: u64) {
-        self.set_limit(self.limit() - bytes);
+        self.limit -= bytes;
         self.get_mut().taken(bytes);
     }
 
