@@ -36,6 +36,8 @@ cfg_select! {
 
 use netc as c;
 
+// Apple libc `send`/`recv`/`sendto`/`recvfrom` reject a length > `c_int::MAX`
+// with `EINVAL` instead of doing a short transfer.
 const MAX_SEND_LEN: usize =
     if cfg!(target_vendor = "apple") { c_int::MAX as usize } else { <wrlen_t>::MAX as usize };
 

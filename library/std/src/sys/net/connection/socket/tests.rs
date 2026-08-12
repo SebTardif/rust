@@ -18,8 +18,9 @@ fn no_lookup_host_duplicates() {
     );
 }
 
-// #115325: on Apple, `send` rejects a length > `c_int::MAX` with `EINVAL`, so
-// the clamp must not regress to the unbounded `wrlen_t::MAX`.
+// #115325 / Apple recv sibling: `send` and `recv` both reject a length >
+// `c_int::MAX` with `EINVAL`, so the clamp must not regress to the unbounded
+// `wrlen_t::MAX`.
 #[test]
 fn max_send_len_within_platform_limit() {
     if cfg!(target_vendor = "apple") {
