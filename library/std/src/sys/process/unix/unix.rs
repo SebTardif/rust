@@ -47,6 +47,21 @@ cfg_select! {
     _ => {}
 }
 
+/// Write `bytes`, retrying `EINTR`. Used for the post-fork CLOEXEC errno pipe.
+/// The parent already retries its matching read. A failed interruptible write
+/// used to abort the child; the parent then treated `read == 0` as exec success.
+fn write_all_retry_interrupt(mut write: impl FnMut(&[u8]) -> io::Result<usize>, bytes: &[u8]) {
+    let mut off = 0;
+    while off < bytes.len() {
+        match write(&bytes[off..]) {
+            Ok(0) => return,
+            Ok(n) => off += n,
+            Err(ref e) if e.is_interrupted() => {}
+            Err(_) => return,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Command
 ////////////////////////////////////////////////////////////////////////////////
@@ -116,8 +131,11 @@ impl Command {
             ];
             // pipe I/O up to PIPE_BUF bytes should be atomic, and then
             // we want to be sure we *don't* run at_exit destructors as
-            // we're being torn down regardless
-            rtassert!(output.write(&bytes).is_ok());
+            // we're being torn down regardless.
+            // Retry EINTR: the parent already retries read. A signal here
+            // used to abort the child; the parent then treated read==0 as
+            // a successful exec.
+            write_all_retry_interrupt(|buf| output.write(buf), &bytes);
             unsafe { libc::_exit(1) }
         }
 
