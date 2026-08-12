@@ -217,7 +217,17 @@ impl Socket {
 
         match socket {
             c::INVALID_SOCKET => Err(last_error()),
-            _ => unsafe { Ok(Self::from_raw(socket)) },
+            _ => {
+                // Winsock accept() returns an inheritable handle. Socket::new and
+                // try_clone clear inherit; do the same here so Command::spawn
+                // (inherit_handles: true by default) does not steal the connection.
+                let socket = unsafe { Self::from_raw(socket) };
+                // SetHandleInformation is unavailable on UWP; Socket::new already
+                // uses WSA_FLAG_NO_HANDLE_INHERIT when that flag is supported.
+                #[cfg(not(target_vendor = "uwp"))]
+                socket.0.set_no_inherit()?;
+                Ok(socket)
+            }
         }
     }
 
